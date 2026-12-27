@@ -2,15 +2,7 @@
 
 For a Dokploy that GitHub cannot reach. Two small containers on your server:
 
-```mermaid
-flowchart LR
-  subgraph server [Your server]
-    runner["runner<br/>no network"] -- "a socket" --> relay
-    relay -- "deploy this one service" --> dokploy[Dokploy]
-    relay -- "which version is live?" --> site[Your site]
-  end
-  relay -- "fetch jobs, send logs" --> github[GitHub]
-```
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/relay-dark.svg"><img src="../docs/relay-light.svg" alt="The runner has no network, only a socket to the relay. The relay fetches jobs from GitHub and sends logs, tells Dokploy to deploy this service, and asks your site which version is live. Out of the runner’s reach: the internet except GitHub, your network and other containers, Docker and the webhook itself." width="828"></picture></p>
 
 The **runner** is GitHub's own. It asks GitHub for work, so nobody has to reach your server. It has no network, only a socket to the **relay**. The relay knows your webhook and allows three things: a connection to GitHub, a deployment of this one service, and the question which version is live.
 
@@ -19,14 +11,13 @@ The **runner** is GitHub's own. It asks GitHub for work, so nobody has to reach 
 On your computer, download this repository and copy the folder `rollout` to the server that runs Dokploy:
 
 ```sh
-ssh root@your-server mkdir -p /opt/dokploy-rollout
-scp -r rollout/. root@your-server:/opt/dokploy-rollout/
+scp -r rollout root@your-server:/opt
 ```
 
 On the server, as root:
 
 ```sh
-cd /opt/dokploy-rollout
+cd /opt/rollout
 cp .env.example .env
 nano .env          # your repository, your site
 ```

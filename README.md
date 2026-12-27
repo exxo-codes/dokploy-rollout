@@ -1,29 +1,37 @@
-# dokploy-rollout
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg"><img src="docs/hero-light.svg" alt="dokploy-rollout. Builds on GitHub, not on your server. Deploys to Dokploy, reachable or not. Waits until your site runs it. Green means live." width="828"></picture></p>
+
+<p align="center">
+<a href="../../actions/workflows/test.yml"><img src="../../actions/workflows/test.yml/badge.svg" alt="Test"></a><br>
+<a href="#how-it-works">How it works</a> · <a href="#setup">Setup</a> · <a href="#going-back">Going back</a> · <a href="rollout/README.md">The runner</a>
+</p>
 
 Deploy to [Dokploy](https://dokploy.com) from GitHub Actions, and get a green check only when your site really runs the new version. Works for a Dokploy that nobody can reach from outside, too.
 
-[![Test](../../actions/workflows/test.yml/badge.svg)](../../actions/workflows/test.yml)
-
 A deploy step with `curl --fail` and Dokploy's webhook URL looks finished, but it goes green in cases where nothing was deployed. Dokploy refuses some calls with status 301, which `curl --fail` takes for a success. And its 200 only means "queued": whether the new container ever starts is decided later.
 
-This is a workflow to copy into your repository. After a push it
+<p align="center">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/curl-dark.svg"><img src="docs/curl-light.svg" alt="A step with curl --fail: Dokploy answers 301, Branch Not Match, and the job Deploy is green although nothing was deployed." width="412"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/rollout-dark.svg"><img src="docs/rollout-light.svg" alt="The same refusal with dokploy-rollout: the job Deploy is red and says Dokploy answers 301: Branch Not Match." width="412"></picture>
+</p>
 
-1. **builds the image on GitHub**, so your server never has to,
-2. **tries it out** before anything leaves GitHub: the container has to start and answer,
-3. **pushes it** to GitHub's registry as `20270101-1200-1a2b3c4` and as `production`,
-4. **tells Dokploy** and prints Dokploy's own answer if it refuses,
-5. **waits until your site answers with the new version**, three times in a row.
+## How it works
+
+This is a workflow to copy into your repository. It runs after every push.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/how-dark.svg"><img src="docs/how-light.svg" alt="On GitHub: build the image, try it out, push it to GitHub’s registry. On your server: Dokploy starts v2 next to v1, and your site answers with the new version. Only now the run turns green." width="828"></picture></p>
+
+The image gets a name like `20270101-1200-1a2b3c4`, which you can go back to at any time, and the name `production`, which Dokploy runs. The last step asks your site for its version until the new one has answered three times in a row.
 
 There is no Dokploy API key involved. All the workflow gets is the webhook of one service, which can do one thing: deploy that service again.
 
 ## Which way fits you
 
-| Your Dokploy | Use |
-| --- | --- |
-| can be reached from the internet | **Way 1, the webhook.** One secret, two variables, done. |
-| is behind Cloudflare, a VPN or a firewall | **Way 2, the runner.** A small container on your server fetches its jobs from GitHub. It opens no port, and GitHub never gets the webhook or the URL of your Dokploy. |
+<p align="center">
+<a href="#setup"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/webhook-dark.svg"><img src="docs/webhook-light.svg" alt="Way 1, the webhook: GitHub calls Dokploy. For a Dokploy that can be reached from the internet. One secret, two variables, done." width="412"></picture></a>
+<a href="rollout/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/runner-dark.svg"><img src="docs/runner-light.svg" alt="Way 2, the runner: a runner next to your Dokploy asks GitHub for work and tells Dokploy to deploy. For a Dokploy behind Cloudflare, a VPN or a firewall. Opens no port." width="412"></picture></a>
+</p>
 
-Way 2 is for private repositories only, [here is why](rollout/README.md#what-it-can-and-cannot-do). Other answers to an unreachable Dokploy are under [When Dokploy is not reachable](#when-dokploy-is-not-reachable).
+With way 2, a small container on your server fetches its jobs from GitHub, and GitHub never gets the webhook or the URL of your Dokploy. It is for private repositories only, [here is why](rollout/README.md#what-it-can-and-cannot-do). Other answers to an unreachable Dokploy are under [When Dokploy is not reachable](#when-dokploy-is-not-reachable).
 
 ## Setup
 
@@ -87,7 +95,11 @@ Now start the workflow by hand under **Actions > Deploy > Run workflow**. From h
 
 ## When a deployment fails
 
-If the new container does not become healthy, Dokploy leaves the old one running and your visitors notice nothing. **Still, do not leave it at that.** `production` now names the broken image, and your server fetches it the next time it has to create the container again, for example after a reboot. Push a fix, or go back.
+If the new container does not become healthy, Dokploy leaves the old one running and your visitors notice nothing.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/visitors-dark.svg"><img src="docs/visitors-light.svg" alt="v1 keeps running while v2 starts, then v2 takes over. v3 never gets healthy and is taken away, while v2 keeps running. Every visit gets an answer." width="828"></picture></p>
+
+**Still, do not leave it at that.** `production` now names the broken image, and your server fetches it the next time it has to create the container again, for example after a reboot. Push a fix, or go back.
 
 What the run says, and what it means:
 
@@ -106,7 +118,7 @@ What the run says, and what it means:
 GitHub's machines come from data centers, and that is what bot checks look for. Cloudflare's Bot Fight Mode answers them with "Just a moment…", and on the free plan [there is no exception for a single path](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/). Things that help:
 
 - **The runner in [`rollout/`](rollout/README.md).** Nothing has to be reachable, not even the webhook.
-- **Cloudflare Access, as long as no bot check is on:** open the Access application of your panel and add `/api/deploy/*` under **Destinations > Manage public paths**. The rest of the panel stays behind the login, and the webhook URL is then the only thing that protects this path.
+- **Cloudflare Access, as long as no bot check is on:** open the Access application of your panel and add `/api/deploy/*` under **Destinations > Manage public paths**, then save it. The rest of the panel stays behind the login, and the webhook URL is then the only thing that protects this path.
 - **Tailscale:** let the job join your network with [Tailscale's action](https://github.com/tailscale/github-action), then call the webhook there.
 - **Any other self-hosted runner.** Look at what it can reach before you do that. Many get Docker's socket, and with it the whole server.
 
