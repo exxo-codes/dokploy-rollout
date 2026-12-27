@@ -9,7 +9,7 @@ import net from 'node:net';
 
 const { SITE_URL, VERSION_PATH, BRANCH, TRAEFIK } = process.env;
 const SOCKET = '/run/rollout/relay.sock';
-const site = new URL(VERSION_PATH, SITE_URL);
+const site = new URL(SITE_URL.replace(/\/$/, '') + VERSION_PATH);
 
 const WEBHOOK = /^https?:\/\/[^/]+(\/api\/deploy\/(?:compose\/)?[\w-]{16,128})$/;
 const VERSION = /^\w[\w.-]{0,127}$/;
@@ -129,7 +129,7 @@ async function tunnel(target, client, head) {
 
   const upstream = net.connect(443, address);
   const close = () => {
-    client.destroy();
+    client.destroySoon(); // what GitHub said last still has to arrive
     upstream.destroy();
   };
   client.once('close', close);

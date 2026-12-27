@@ -2,7 +2,7 @@
 
 For a Dokploy that GitHub cannot reach. Two small containers on your server:
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/relay-dark.svg"><img src="../docs/relay-light.svg" alt="The runner has no network, only a socket to the relay. The relay fetches jobs from GitHub and sends logs, tells Dokploy to deploy this service, and asks your site which version is live. Out of the runner’s reach: the internet except GitHub, your network and other containers, Docker and the webhook itself." width="828"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/relay-dark.svg"><img src="../docs/relay-light.svg" alt="The runner has no network, only a socket to the relay. The relay lets jobs from GitHub and logs to GitHub through, tells Dokploy to deploy this service, and asks your site which version is live. Out of the runner’s reach: the internet except GitHub, your network and other containers, Docker and the webhook itself." width="828"></picture></p>
 
 The **runner** is GitHub's own. It asks GitHub for work, so nobody has to reach your server. It has no network, only a socket to the **relay**. The relay knows your webhook and allows three things: a connection to GitHub, a deployment of this one service, and the question which version is live.
 

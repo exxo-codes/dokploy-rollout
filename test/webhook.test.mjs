@@ -127,6 +127,8 @@ test('fails when the old version stays or only part of the version fits', async 
     assert.equal(code, 1);
     assert.match(log, new RegExp(`::error::After 10 minutes .* answers "HTTP/1.1 200 OK x-version: ${version}"`, 'i'));
   }
+  answer = [200, 'text/plain', '20261231-1200-0000000\nnothing else of the page\n'];
+  assert.match((await wait()).log, /answers "HTTP\/1.1 200 OK 20261231-1200-0000000"/);
   assert.match((await wait({ SITE_URL: 'http://127.0.0.1:1' })).log, /answers "curl: \(7\) /);
 });
 

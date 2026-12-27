@@ -1,5 +1,6 @@
 # Builds the image once, tries it out, pushes it to GitHub's registry and tells Dokploy to run it.
-# The run turns green only when your site answers with the new version. Setup: README.md
+# Once DEPLOY_VIA is set, the run turns green only when your site answers with the new version.
+# This file comes from the template dokploy-rollout. The README.md there explains the setup.
 name: Deploy
 
 on:
@@ -76,6 +77,9 @@ jobs:
           docker logs --tail 50 candidate
           echo "::error::After a minute the container does not answer $VERSION_PATH with status 200 and the version $VERSION."
           exit 1
+      - name: Not deployed yet
+        if: vars.DEPLOY_VIA == ''
+        run: echo '::warning::Built and tried out, but not deployed. The variable DEPLOY_VIA is not set.'
       - name: Push
         if: vars.DEPLOY_VIA != ''
         env:
@@ -101,9 +105,14 @@ jobs:
     steps:
       - name: Make the old image the current one
         env:
+          DEPLOY_VIA: ${{ vars.DEPLOY_VIA }}
           TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
+          if [[ ! "${DEPLOY_VIA,,}" =~ ^(webhook|runner)$ ]]; then
+            echo '::error::The variable DEPLOY_VIA has to be webhook or runner.'
+            exit 1
+          fi
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
           docker buildx imagetools create --prefer-index=false --tag "$image:production" "$image:$VERSION"
@@ -143,7 +152,7 @@ jobs:
           # Never print the whole answer. An error page can contain the address, and whoever knows it can deploy.
           message="$(jq --raw-output '.message // empty' answer 2> /dev/null)" || true
           if [ -z "$message" ]; then
-            echo "::error::Something in front of Dokploy answered with HTTP $status, for example a bot check or a login page. See \"When Dokploy is not reachable\" in the README."
+            echo "::error::Something in front of Dokploy answered with HTTP $status, for example a bot check or a login page. See \"When Dokploy is not reachable\" in the README of dokploy-rollout."
             exit 1
           fi
           echo "Dokploy answers $status: $message"
@@ -165,11 +174,11 @@ jobs:
             fi
             sleep 5
           done
-          says="$(grep --ignore-case --extended-regexp '^(HTTP/|x-version:|curl:)' <<< "$answer" | paste --serial --delimiters=' ')"
-          echo "::error::After 10 minutes $SITE_URL does not run $VERSION but answers \"$says\". Dokploy shows why under Deployments and Logs. Push a fix, or go back: README, \"Going back\"."
+          says="$(grep --ignore-case --extended-regexp '^(HTTP/|x-version:|curl:|[0-9]{8}-[0-9]{4}-[0-9a-f]{7}$)' <<< "$answer" | paste --serial --delimiters=' ')"
+          echo "::error::After 10 minutes $SITE_URL does not run $VERSION but answers \"$says\". Dokploy shows why under Deployments and Logs. Push a fix, or go back: \"Going back\" in the README of dokploy-rollout."
           exit 1
 
-  # Way 2: a runner on your server calls Dokploy. Nothing has to be reachable. Setup: rollout/README.md
+  # Way 2: a runner on your server calls Dokploy. Nothing has to be reachable. Setup: rollout/README.md in the template
   rollout:
     name: Deploy through the runner
     needs: [image, rollback]
@@ -200,5 +209,5 @@ jobs:
             fi
             sleep 5
           done
-          echo "::error::After 10 minutes the site does not run $VERSION but answers \"$answer\". Dokploy shows why under Deployments and Logs. Push a fix, or go back: README, \"Going back\"."
+          echo "::error::After 10 minutes the site does not run $VERSION but answers \"$answer\". Dokploy shows why under Deployments and Logs. Push a fix, or go back: \"Going back\" in the README of dokploy-rollout."
           exit 1

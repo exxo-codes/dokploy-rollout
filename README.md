@@ -55,9 +55,9 @@ ARG VERSION
 RUN echo "$VERSION" > /usr/share/nginx/html/version.txt
 ```
 
-Give the image a `HEALTHCHECK` as well. With it, Dokploy starts the new container next to the old one and switches over once the new one is healthy. Without it, visitors may hit a container that is still starting. The [`Dockerfile`](Dockerfile) and [`app/`](app/server.mjs) here show both in a few lines.
+Give the image a `HEALTHCHECK` as well. With it, Dokploy starts the new container next to the old one and switches over once the new one is healthy. Without it, visitors may hit a container that is still starting, and a version that crashes takes your site down. The [`Dockerfile`](Dockerfile) and [`app/`](app/server.mjs) here show both in a few lines.
 
-Push. The workflow builds the image and tries it out, and does nothing else yet.
+Push. The workflow builds the image and tries it out. The run turns green with a warning, because nothing is deployed until step 3.
 
 ### 2. Dokploy
 
@@ -95,7 +95,7 @@ Now start the workflow by hand under **Actions > Deploy > Run workflow**. From h
 
 ## When a deployment fails
 
-If the new container does not become healthy, Dokploy leaves the old one running and your visitors notice nothing.
+If your image has a `HEALTHCHECK` and the new container does not become healthy, Dokploy leaves the old one running and your visitors notice nothing.
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/visitors-dark.svg"><img src="docs/visitors-light.svg" alt="v1 keeps running while v2 starts, then v2 takes over. v3 never gets healthy and is taken away, while v2 keeps running. Every visit gets an answer." width="828"></picture></p>
 
