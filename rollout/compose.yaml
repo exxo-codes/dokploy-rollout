@@ -1,0 +1,65 @@
+# The runner and its relay. Lives on the server, not in Dokploy. What it does and how to install it: README.md
+name: ${NAME:-dokploy-rollout}
+
+x-sandbox: &sandbox
+  init: true
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  pids_limit: 256
+  logging:
+    driver: local
+    options: { max-size: 4m, max-file: '2' }
+
+services:
+  relay:
+    <<: *sandbox
+    image: node:26-slim
+    command: [node, /relay.mjs]
+    user: '1001:1001'
+    mem_limit: 192m
+    networks: [dokploy-network]
+    environment:
+      SITE_URL: ${SITE_URL:?}
+      VERSION_PATH: ${VERSION_PATH:-/healthz}
+      BRANCH: ${BRANCH:-main}
+      TRAEFIK: ${TRAEFIK:-dokploy-traefik}
+    volumes:
+      - ./relay.mjs:/relay.mjs:ro
+      - socket:/run/rollout
+    secrets: [webhook]
+
+  runner:
+    <<: *sandbox
+    build: .
+    depends_on: [relay]
+    network_mode: none
+    # Includes the tmpfs below, which the runner fills when it updates itself
+    mem_limit: 1536m
+    environment:
+      REPOSITORY: ${REPOSITORY:?}
+      BRANCH: ${BRANCH:-main}
+    volumes:
+      - socket:/run/rollout:ro
+      # Holds the registration. Whoever can read it can pose as this runner.
+      - runner:/home/runner/actions
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=96m
+      - /home/runner/actions/_work:rw,nosuid,nodev,uid=1001,gid=1001,size=1g
+
+secrets:
+  webhook:
+    file: webhook
+
+networks:
+  dokploy-network:
+    external: true
+
+volumes:
+  runner:
+  socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m,mode=0700,uid=1001,gid=1001,nosuid,nodev,noexec

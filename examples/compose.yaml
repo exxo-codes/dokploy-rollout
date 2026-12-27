@@ -1,0 +1,19 @@
+# For a Dokploy service of the type "Compose". Everything else works as with an application.
+services:
+  web:
+    image: ghcr.io/owner/name:production
+    # "production" is a different image after every deployment. Without this line the old one stays.
+    pull_policy: always
+    restart: unless-stopped
+    networks: [dokploy-network]
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.my-app.rule: Host(`app.example.com`)
+      # "web" behind a Cloudflare Tunnel, otherwise "websecure"
+      traefik.http.routers.my-app.entrypoints: web
+      traefik.http.services.my-app.loadbalancer.server.port: '3000'
+
+networks:
+  dokploy-network:
+    external: true

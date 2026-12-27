@@ -1,0 +1,204 @@
+# Builds the image once, tries it out, pushes it to GitHub's registry and tells Dokploy to run it.
+# The run turns green only when your site answers with the new version. Setup: README.md
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Go back to this version (a tag of your image). Leave empty to deploy the branch.
+
+# Change these two to fit your project, "branches" above if yours is not called main, and "runs-on" of the
+# first job if your server has an ARM processor. The rest is set in GitHub, under
+# Settings > Secrets and variables > Actions:
+#   variable DEPLOY_VIA           webhook or runner. Without it the image is only built and tried out.
+#   variable SITE_URL             https://app.example.com   (only for webhook)
+#   secret   DOKPLOY_WEBHOOK_URL  as shown in Dokploy       (only for webhook)
+env:
+  PORT: 3000 # where your container listens
+  VERSION_PATH: /healthz # what answers with the version
+
+permissions: {}
+
+# One at a time. If more are waiting, GitHub keeps only the newest.
+concurrency:
+  group: deploy
+
+jobs:
+  image:
+    name: Build and try out
+    # Pushes follow the list of branches above. By hand, only the default branch goes live.
+    if: ${{ !inputs.version && (github.event_name == 'push' || github.ref_name == github.event.repository.default_branch) }}
+    runs-on: ubuntu-24.04 # ubuntu-24.04-arm if your server has an ARM processor
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      version: ${{ steps.name.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Name the version
+        id: name
+        run: |
+          version="$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA::7}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}:${{ env.VERSION }}
+          build-args: VERSION=${{ env.VERSION }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # This very image goes to the server. If yours needs a database to start, start one here first.
+      - name: Try it out
+        run: |
+          docker run --detach --name candidate --publish "127.0.0.1:8080:$PORT" "$IMAGE:$VERSION"
+          for _ in {1..60}; do
+            answer="$(curl --silent --include --max-time 5 "http://127.0.0.1:8080$VERSION_PATH" | tr -d '\r')" || true
+            if grep --quiet '^HTTP/[0-9.]* 200' <<< "$answer" &&
+              grep --quiet --ignore-case --line-regexp --fixed-strings --regexp="x-version: $VERSION" --regexp="$VERSION" <<< "$answer"; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs --tail 50 candidate
+          echo "::error::After a minute the container does not answer $VERSION_PATH with status 200 and the version $VERSION."
+          exit 1
+      - name: Push
+        if: vars.DEPLOY_VIA != ''
+        env:
+          DEPLOY_VIA: ${{ vars.DEPLOY_VIA }}
+          TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "${DEPLOY_VIA,,}" =~ ^(webhook|runner)$ ]]; then
+            echo '::error::The variable DEPLOY_VIA has to be webhook or runner.'
+            exit 1
+          fi
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          docker push --quiet "$IMAGE:$VERSION"
+          docker tag "$IMAGE:$VERSION" "$IMAGE:production"
+          docker push --quiet "$IMAGE:production"
+
+  rollback:
+    name: Go back
+    if: ${{ inputs.version && github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - name: Make the old image the current one
+        env:
+          TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          docker buildx imagetools create --prefer-index=false --tag "$image:production" "$image:$VERSION"
+
+  # Way 1: GitHub calls Dokploy. Dokploy has to be reachable from the internet.
+  webhook:
+    name: Deploy through the webhook
+    needs: [image, rollback]
+    if: ${{ !cancelled() && vars.DEPLOY_VIA == 'webhook' && contains(needs.*.result, 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.image.outputs.version || inputs.version }}
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - name: Tell Dokploy
+        env:
+          WEBHOOK_URL: ${{ secrets.DOKPLOY_WEBHOOK_URL }}
+        run: |
+          if [ -z "$VERSION" ]; then
+            echo '::error::The job "Build and try out" did not pass on a version.'
+            exit 1
+          fi
+          if [[ ! "$SITE_URL" =~ ^https?:// ]]; then
+            echo '::error::The variable SITE_URL has to be the address of your site, for example https://app.example.com'
+            exit 1
+          fi
+          if [[ ! "$WEBHOOK_URL" =~ ^https?://[^/]+/api/deploy/(compose/)?[A-Za-z0-9_-]+$ ]]; then
+            echo '::error::The secret DOKPLOY_WEBHOOK_URL is not the webhook URL that Dokploy shows under Deployments.'
+            exit 1
+          fi
+          # GitHub hides the secret in this log, but not a part of it.
+          echo "::add-mask::${WEBHOOK_URL##*/}"
+          status="$(jq --null-input '{ref: env.GITHUB_REF, head_commit: {id: env.VERSION, message: env.VERSION}, commits: []}' |
+            curl --silent --show-error --max-time 30 --output answer --write-out '%{http_code}' \
+              --header 'Content-Type: application/json' --header 'X-GitHub-Event: push' --data @- "$WEBHOOK_URL")"
+          # Never print the whole answer. An error page can contain the address, and whoever knows it can deploy.
+          message="$(jq --raw-output '.message // empty' answer 2> /dev/null)" || true
+          if [ -z "$message" ]; then
+            echo "::error::Something in front of Dokploy answered with HTTP $status, for example a bot check or a login page. See \"When Dokploy is not reachable\" in the README."
+            exit 1
+          fi
+          echo "Dokploy answers $status: $message"
+          [ "$status" = 200 ]
+      - name: Wait for the new version
+        run: |
+          end=$((SECONDS + 600)) seen=0
+          while [ "$SECONDS" -lt "$end" ]; do
+            answer="$(curl --silent --show-error --include --max-time 5 "${SITE_URL%/}$VERSION_PATH" 2>&1 | tr -d '\r')" || true
+            if grep --quiet '^HTTP/[0-9.]* 200' <<< "$answer" &&
+              grep --quiet --ignore-case --line-regexp --fixed-strings --regexp="x-version: $VERSION" --regexp="$VERSION" <<< "$answer"; then
+              # Three times in a row: a version that dies right after its start is gone again within seconds
+              if [ "$((seen += 1))" = 3 ]; then
+                echo "\`$VERSION\` is live at $SITE_URL" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            else
+              seen=0
+            fi
+            sleep 5
+          done
+          says="$(grep --ignore-case --extended-regexp '^(HTTP/|x-version:|curl:)' <<< "$answer" | paste --serial --delimiters=' ')"
+          echo "::error::After 10 minutes $SITE_URL does not run $VERSION but answers \"$says\". Dokploy shows why under Deployments and Logs. Push a fix, or go back: README, \"Going back\"."
+          exit 1
+
+  # Way 2: a runner on your server calls Dokploy. Nothing has to be reachable. Setup: rollout/README.md
+  rollout:
+    name: Deploy through the runner
+    needs: [image, rollback]
+    if: ${{ !cancelled() && vars.DEPLOY_VIA == 'runner' && contains(needs.*.result, 'success') }}
+    runs-on: dokploy-rollout
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.image.outputs.version || inputs.version }}
+    steps:
+      # The relay on the server knows the webhook. GitHub does not.
+      - name: Tell Dokploy
+        run: |
+          curl --silent --show-error --fail-with-body --max-time 30 --request POST \
+            --header "X-Version: $VERSION" http://127.0.0.1:8080/rollout
+      - name: Wait for the new version
+        run: |
+          end=$((SECONDS + 600)) seen=0
+          while [ "$SECONDS" -lt "$end" ]; do
+            answer="$(curl --silent --max-time 10 http://127.0.0.1:8080/version)" || true
+            if [ "$answer" = "$VERSION" ]; then
+              # Three times in a row, as above
+              if [ "$((seen += 1))" = 3 ]; then
+                echo "\`$VERSION\` is live." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            else
+              seen=0
+            fi
+            sleep 5
+          done
+          echo "::error::After 10 minutes the site does not run $VERSION but answers \"$answer\". Dokploy shows why under Deployments and Logs. Push a fix, or go back: README, \"Going back\"."
+          exit 1
